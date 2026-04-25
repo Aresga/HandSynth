@@ -1,3 +1,0 @@
-/home/ares/GitRepos/cv-synth/build/CMakeFiles/cv_synth.dir
-/home/ares/GitRepos/cv-synth/build/CMakeFiles/edit_cache.dir
-/home/ares/GitRepos/cv-synth/build/CMakeFiles/rebuild_cache.dir
