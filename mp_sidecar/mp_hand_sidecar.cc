@@ -3,23 +3,27 @@
 // Reads webcam frames, runs MediaPipe HandLandmarker, emits one NDJSON line
 // per frame to stdout. cv_synth reads this via popen().
 //
-// Build (from ~/mediapipe repo root after copying mp_sidecar/ there):
+// Build (from ~/mediapipe root after `cp -r mp_sidecar ~/mediapipe/`):
 //   bazel build -c opt --define MEDIAPIPE_DISABLE_GPU=1 //mp_sidecar:mp_hand_sidecar
 //
 // Usage:
 //   ./bazel-bin/mp_sidecar/mp_hand_sidecar <model.task> [camera_idx] [num_hands]
 //
 // Env:
-//   GLOG_logtostderr=1   to see MediaPipe logs (they go to stderr, not stdout)
+//   GLOG_logtostderr=1   redirect MediaPipe/glog output to stderr
 
-#include <mediapipe/tasks/cc/core/base_options.h>
-#include <mediapipe/tasks/cc/vision/core/running_mode.h>
-#include <mediapipe/tasks/cc/vision/hand_landmarker/hand_landmarker.h>
-#include <mediapipe/tasks/cc/vision/hand_landmarker/hand_landmarker_result.h>
-#include <mediapipe/framework/formats/image.h>
-#include <mediapipe/framework/formats/image_frame.h>
-#include <mediapipe/framework/formats/image_frame_opencv.h>
+// ---- MediaPipe Tasks API ----
+// Bazel sets -iquote . (workspace root), so paths are relative to ~/mediapipe/
+// DO NOT prefix with "mediapipe/" — that is not in any include search path.
+#include "mediapipe/tasks/cc/core/base_options.h"
+#include "mediapipe/tasks/cc/vision/core/running_mode.h"
+#include "mediapipe/tasks/cc/vision/hand_landmarker/hand_landmarker.h"
+#include "mediapipe/tasks/cc/vision/hand_landmarker/hand_landmarker_result.h"
+#include "mediapipe/framework/formats/image.h"
+#include "mediapipe/framework/formats/image_frame.h"
+#include "mediapipe/framework/formats/image_frame_opencv.h"
 
+// ---- OpenCV (provided by //third_party:opencv via linux_opencv external) ----
 #include <opencv2/opencv.hpp>
 
 #include <cstring>
@@ -43,7 +47,6 @@ static std::string jsonEscape(const std::string& s) {
 }
 
 int main(int argc, char** argv) {
-    // ---- Parse args (positional, no absl::flags needed) ----
     const std::string modelPath = (argc > 1) ? argv[1] : "models/hand_landmarker.task";
     const int cameraIdx  = (argc > 2) ? std::stoi(argv[2]) : 0;
     const int numHands   = (argc > 3) ? std::stoi(argv[3]) : 2;
@@ -82,7 +85,7 @@ int main(int argc, char** argv) {
     }
     std::cerr << "[sidecar] Camera open at " << capWidth << "x" << capHeight << "\n";
 
-    // Flush stdout line-by-line so cv_synth reads immediately.
+    // Line-buffered stdout so cv_synth reads frames immediately via popen.
     std::cout.setf(std::ios::unitbuf);
 
     cv::Mat frame, rgb;
@@ -112,7 +115,6 @@ int main(int argc, char** argv) {
 
         const auto& result = resultOr.value();
 
-        // ---- Emit NDJSON ----
         std::cout << "{\"frame_id\":" << frameId++
                   << ",\"hands\":[";
 
