@@ -8,9 +8,6 @@ cc_binary(
     name = "mp_hand_sidecar",
     srcs = ["mp_hand_sidecar.cc"],
     deps = [
-        "//mediapipe/framework:calculator_framework",
-        "//mediapipe/framework/formats:landmark_cc_proto",
-        "//mediapipe/framework/formats:classification_cc_proto",
         "//mediapipe/framework/formats:image_frame",
         "//mediapipe/framework/formats:image_frame_opencv",
         "//mediapipe/tasks/cc/core:base_options",
@@ -18,6 +15,6 @@ cc_binary(
         "//mediapipe/tasks/cc/vision/hand_landmarker",
         "//mediapipe/tasks/cc/vision/hand_landmarker:hand_landmarker_result",
         "@com_google_absl//absl/status:statusor",
-        "@opencv//:opencv",
+        "//third_party:opencv",
     ],
 )
