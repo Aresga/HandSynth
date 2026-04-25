@@ -2,61 +2,56 @@ cmake_minimum_required(VERSION 3.16)
 project(cv_synth)
 
 set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+# ---------------------------------------------------------------------------
+# Dependencies: OpenCV + RtMidi only. MediaPipe is handled by the Bazel
+# sidecar (mp_sidecar/) and is NOT linked here.
+# ---------------------------------------------------------------------------
 
 find_package(OpenCV REQUIRED)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(RTMIDI REQUIRED rtmidi)
 
-# MediaPipe Tasks C++ root (set with: -DMEDIAPIPE_TASKS_ROOT=/path/to/mediapipe)
-set(MEDIAPIPE_TASKS_ROOT "/opt/mediapipe" CACHE PATH "MediaPipe Tasks C++ SDK root")
+# ---------------------------------------------------------------------------
+# cv_synth target
+# ---------------------------------------------------------------------------
 
-find_path(MEDIAPIPE_INCLUDE_DIR
-    NAMES mediapipe/tasks/cc/vision/hand_landmarker/hand_landmarker.h
-    PATHS
-        ${MEDIAPIPE_TASKS_ROOT}/include
-        /usr/local/include
-        /usr/include
+add_executable(cv_synth
+    src/main.cpp
+    src/HandTracker.cpp
+    src/LandmarkClient.cpp
+    src/MidiSender.cpp
+    src/GestureMapper.cpp
 )
 
-find_library(MEDIAPIPE_VISION_LIB
-    NAMES mediapipe_tasks_vision
-    PATHS
-        ${MEDIAPIPE_TASKS_ROOT}/lib
-        /usr/local/lib
-        /usr/lib
-)
-
-find_library(MEDIAPIPE_FRAMEWORK_LIB
-    NAMES mediapipe_framework
-    PATHS
-        ${MEDIAPIPE_TASKS_ROOT}/lib
-        /usr/local/lib
-        /usr/lib
-)
-
-if (NOT MEDIAPIPE_INCLUDE_DIR OR NOT MEDIAPIPE_VISION_LIB OR NOT MEDIAPIPE_FRAMEWORK_LIB)
-    message(FATAL_ERROR
-        "MediaPipe C++ dependency not found.\n"
-        "Install MediaPipe Tasks C++ and set -DMEDIAPIPE_TASKS_ROOT=<sdk_root>.\n"
-        "Expected headers: <sdk_root>/include/mediapipe/tasks/cc/vision/hand_landmarker/hand_landmarker.h\n"
-        "Expected libs: <sdk_root>/lib/libmediapipe_tasks_vision.so and libmediapipe_framework.so"
-    )
-endif()
-
-include_directories(
+target_include_directories(cv_synth PRIVATE
     ${OpenCV_INCLUDE_DIRS}
-    ${MEDIAPIPE_INCLUDE_DIR}
     ${RTMIDI_INCLUDE_DIRS}
-    include/
+    include
 )
 
-file(GLOB SOURCES "src/*.cpp")
-
-add_executable(cv_synth ${SOURCES})
-
-target_link_libraries(cv_synth
+target_link_libraries(cv_synth PRIVATE
     ${OpenCV_LIBS}
     ${RTMIDI_LIBRARIES}
-    ${MEDIAPIPE_VISION_LIB}
-    ${MEDIAPIPE_FRAMEWORK_LIB}
+    pthread
 )
+
+target_compile_options(cv_synth PRIVATE -Wall -Wextra -O2)
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+message(STATUS "OpenCV version : ${OpenCV_VERSION}")
+message(STATUS "RtMidi CFLAGS : ${RTMIDI_CFLAGS_OTHER}")
+message(STATUS "")
+message(STATUS "=== HandSynth build info ===")
+message(STATUS " cv_synth links: OpenCV + RtMidi + pthread ONLY")
+message(STATUS " MediaPipe runs as a sidecar (Bazel). See mp_sidecar/")
+message(STATUS "")
+message(STATUS " Quick start:")
+message(STATUS "   1. Copy mp_sidecar/ into ~/mediapipe/")
+message(STATUS "   2. cd ~/mediapipe && bazel build -c opt --define MEDIAPIPE_DISABLE_GPU=1 //mp_sidecar:mp_hand_sidecar")
+message(STATUS "   3. cmake -B build . && cmake --build build")
+message(STATUS "   4. ./build/cv_synth ~/mediapipe/bazel-bin/mp_sidecar/mp_hand_sidecar models/hand_landmarker.task")
