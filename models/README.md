@@ -1,43 +1,55 @@
 # Models
 
-## YOLO Pose — quick start (pretrained general pose)
-
-The sidecar defaults to `yolo11n-pose.pt`. Ultralytics **auto-downloads** it
-on first run if it is not already here:
+## 1. Install ONNX Runtime (C++ SDK) — one time
 
 ```bash
-python3 -c "from ultralytics import YOLO; YOLO('yolo11n-pose.pt')"
-# or just run the sidecar and it will fetch it automatically
+ORT_VER=1.20.1
+wget https://github.com/microsoft/onnxruntime/releases/download/v${ORT_VER}/onnxruntime-linux-x64-${ORT_VER}.tgz
+sudo tar -xzf onnxruntime-linux-x64-${ORT_VER}.tgz -C /opt
+# Optionally rename for convenience:
+sudo ln -s /opt/onnxruntime-linux-x64-${ORT_VER} /opt/onnxruntime
 ```
 
-The general pose model detects 17 body keypoints (COCO). It will work for
-basic wrist/finger proxies but is not tuned for fine-grained hand landmarks.
-
-## YOLO Hand-Keypoints (recommended)
-
-Train a dedicated 21-keypoint hand model using the Ultralytics hand-keypoints
-dataset. This gives you the same MediaPipe-style 21 landmark topology.
+## 2. Train your hand-keypoint model (Python, once)
 
 ```bash
 pip install ultralytics
 
-# Fine-tune from a nano pose checkpoint (~1 min on GPU)
+# Fine-tune from nano pose checkpoint (~100 epochs, ~10 min on GPU)
 yolo pose train \
   data=hand-keypoints.yaml \
   model=yolo11n-pose.pt \
   epochs=100 imgsz=640 \
   name=hand_kp_nano
-
-# The trained weights will be at:
-#   runs/pose/hand_kp_nano/weights/best.pt
-
-# Use them:
-./build/cv_synth py/yolo_hand_sidecar.py runs/pose/hand_kp_nano/weights/best.pt
 ```
 
-Dataset reference: https://docs.ultralytics.com/datasets/pose/hand-keypoints/
+Dataset: https://docs.ultralytics.com/datasets/pose/hand-keypoints/
 
-## Pretrained hand-keypoint model (community)
+## 3. Export PT -> ONNX (Python, once)
 
-If you don't want to train, check the Ultralytics HUB or Roboflow Universe
-for pre-trained YOLO-pose hand-landmark models exported as `.pt`.
+```bash
+python3 tools/export_to_onnx.py \
+  --model runs/pose/hand_kp_nano/weights/best.pt
+# -> models/hand_keypoints.onnx
+```
+
+## 4. Build & run (pure C++, no Python)
+
+```bash
+cmake -B build -DCMAKE_BUILD_TYPE=Release -DORT_ROOT=/opt/onnxruntime .
+cmake --build build -j$(nproc)
+
+./build/cv_synth models/hand_keypoints.onnx
+```
+
+## Using the general body-pose model as a temporary stand-in
+
+Export `yolo11n-pose.pt` (17 keypoints, COCO body) the same way:
+
+```bash
+python3 tools/export_to_onnx.py --model yolo11n-pose.pt --out models/body_pose.onnx
+./build/cv_synth models/body_pose.onnx
+```
+
+Finger curl won't work (only 17 kpts), but wrist position and MIDI CC74/CC71
+will respond to hand movement immediately.
