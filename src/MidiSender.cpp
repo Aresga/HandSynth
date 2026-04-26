@@ -41,6 +41,7 @@ void MidiSender::sendParams(const SynthParams& params) {
     sendCC(CC::ATTACK,    params.attack);
     sendCC(CC::RELEASE,   params.release);
     sendCC(CC::REVERB,    params.reverb);
+    sendCC(CC::ALIEN_T,   params.alienT);
 }
 
 void MidiSender::listPorts() {

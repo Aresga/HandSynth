@@ -151,7 +151,7 @@ CMAKE_PROJECT_DESCRIPTION:STATIC=
 CMAKE_PROJECT_HOMEPAGE_URL:STATIC=
 
 //Value Computed by CMake
-CMAKE_PROJECT_NAME:STATIC=cv_synth
+CMAKE_PROJECT_NAME:STATIC=HandSynthcontrol
 
 //Path to a program.
 CMAKE_RANLIB:FILEPATH=/usr/bin/ranlib
@@ -223,6 +223,15 @@ FLATBUFFERS_INCLUDE_DIR:PATH=/usr/include
 
 //Path to a file.
 GLOG_INCLUDE_DIR:PATH=/usr/include
+
+//Value Computed by CMake
+HandSynthcontrol_BINARY_DIR:STATIC=/home/ares/GitRepos/cv-synth/build
+
+//Value Computed by CMake
+HandSynthcontrol_IS_TOP_LEVEL:STATIC=ON
+
+//Value Computed by CMake
+HandSynthcontrol_SOURCE_DIR:STATIC=/home/ares/GitRepos/cv-synth
 
 //Path to a file.
 MEDIAPIPE_INCLUDE_DIR:PATH=MEDIAPIPE_INCLUDE_DIR-NOTFOUND

@@ -1,44 +1,42 @@
 #pragma once
-// GestureMapper — converts HandData landmarks into SynthParams for MIDI control.
-// Uses exponential moving average smoothing to reduce jitter.
+
+// GestureMapper converts HandData landmarks into SynthParams for MIDI control.
+//
+// Keypoint order (this model has been confirmed to match MediaPipe's standard hand landmark order)
+//   0=wrist | 1-4=thumb (tip=4) | 5-8=index (tip=8) | 9-12=middle (tip=12) | 13-16=ring (tip=16) | 17-20=pinky (tip=20)
 //
 // Gesture -> CC mapping:
-//   pinch distance (thumb#4 <-> index#8)     -> cutoff  (CC74)
-//   hand openness  (avg tip distance/wrist)  -> lfo_rate (CC76)
+//   pinch distance (thumb#20 <-> index#4)    -> cutoff   (CC74)
+//   hand openness  (avg tip dist from wrist) -> lfo_rate (CC76)
 //   finger count   (extended fingers 0-5)    -> resonance (CC71)
-//   wrist Y        (vertical hand position)  -> reverb  (CC91)
+//   wrist Y        (vertical hand position)  -> reverb   (CC91)
 //   hand tilt      (wrist->midMCP angle)     -> attack   (CC73)
+//   hand envelope   (ring#12 <-> middle#8)    -> alienT   (CC64)
+
 
 #include "HandTracker.hpp"
 #include "MidiSender.hpp"
 #include <array>
 #include <cmath>
 
-// ---------------------------------------------------------------------------
-// Smoothed value — exponential moving average to reduce landmark jitter
-// ---------------------------------------------------------------------------
+// Simple exponential smoother for continuous parameters
 struct Smoother {
     float value = 0.f;
-    float alpha = 0.15f;  // 0.05 = very smooth (more lag), 0.3 = responsive (more noise)
+    float alpha = 0.15f;
 
     float update(float newVal) {
         value = alpha * newVal + (1.f - alpha) * value;
         return value;
     }
-
     void reset(float v = 0.f) { value = v; }
 };
 
-// ---------------------------------------------------------------------------
-// GestureMapper
-// ---------------------------------------------------------------------------
 class GestureMapper {
 public:
     explicit GestureMapper(float smoothing = 0.15f) {
         for (auto& s : smoothers_) s.alpha = smoothing;
     }
 
-    // Call once per frame. Returns SynthParams in [0..1] range.
     SynthParams map(const HandData& hand) {
         if (!hand.visible || hand.landmarks.size() < 21)
             return lastParams_;
@@ -46,33 +44,44 @@ public:
         const cv::Point2f& wrist    = hand.landmarks[0];
         const cv::Point2f& thumbTip = hand.landmarks[4];
         const cv::Point2f& indexTip = hand.landmarks[8];
-        const cv::Point2f& midMCP   = hand.landmarks[9];
+        const cv::Point2f& midMCP   = hand.landmarks[9]; 
+        const cv::Point2f& midTip   = hand.landmarks[12];
+        const cv::Point2f& ringTip  = hand.landmarks[16];
 
-        // 1. Pinch distance: thumb tip <-> index tip
-        //    Typical range: 0.02 (touching) .. 0.25 (fully apart)
-        float pinch = dist(thumbTip, indexTip);
+        float alienT = dist(ringTip, midTip); 
+        float envelope = smoothers_[0].update(remap(alienT, 0.02f, 0.25f));
+
+        // Pinch: thumb tip(4) <-> index tip(8)
+        float pinch  = dist(thumbTip, indexTip);
         float cutoff = smoothers_[0].update(remap(pinch, 0.02f, 0.25f));
 
-        // 2. Hand openness: average distance of all 5 fingertips from wrist
-        //    Typical range: 0.05 (fist) .. 0.35 (fully open)
+        // Hand openness: avg of all 5 fingertips from wrist
+        //    tips: thumb=4, index=8, middle=12, ring=16, pinky=20
         static const int kTips[5] = {4, 8, 12, 16, 20};
         float tipSum = 0.f;
         for (int id : kTips) tipSum += dist(hand.landmarks[id], wrist);
         float openness = smoothers_[1].update(remap(tipSum / 5.f, 0.05f, 0.35f));
 
-        // 3. Finger count: number of extended fingers (0-5), discrete steps
+        // Finger count — debounced (no EMA on discrete values)
         int extCount = 0;
         for (const auto& f : hand.fingers) extCount += f.extended ? 1 : 0;
-        float resonance = smoothers_[2].update(static_cast<float>(extCount) / 5.f);
+        if (extCount == pendingCount_) {
+            if (++fingerVotes_ >= kDebounceFrames)
+                stableCount_ = extCount;
+        } else {
+            pendingCount_ = extCount;
+            fingerVotes_  = 1;
+        }
+        float resonance = static_cast<float>(stableCount_) / 5.f;
 
-        // 4. Wrist Y: vertical hand position (inverted — hand high = more reverb)
+        // Wrist Y (inverted: hand high = more reverb)
         float reverb = smoothers_[3].update(1.f - wrist.y);
 
-        // 5. Hand tilt: angle of wrist->midMCP from vertical (-90..+90 -> 0..1)
-        float dx    = midMCP.x - wrist.x;
-        float dy    = midMCP.y - wrist.y;
+        // Hand tilt: wrist -> middle MCP angle from vertical
+        float dx      = midMCP.x - wrist.x;
+        float dy      = midMCP.y - wrist.y;
         float tiltDeg = std::atan2(dx, -dy) * 180.f / static_cast<float>(CV_PI);
-        float attack = smoothers_[4].update(remap(tiltDeg, -60.f, 60.f));
+        float attack  = smoothers_[4].update(remap(tiltDeg, -60.f, 60.f));
 
         SynthParams p;
         p.cutoff    = cutoff;
@@ -80,45 +89,58 @@ public:
         p.resonance = resonance;
         p.reverb    = reverb;
         p.attack    = attack;
-        p.release   = 0.f;   // unused — reserved for future gesture
+        p.alienT    = envelope;
+        p.release   = 0.f;
 
         lastParams_ = p;
         return p;
     }
 
-    // Draw minimal HUD: pinch line + CC values on frame
+    // Draw parameter values and pinch line on the frame 
     static void drawHUD(cv::Mat& frame, const SynthParams& p, const HandData& hand) {
-        if (!hand.visible || hand.landmarks.size() < 9) return;
+        if (!hand.visible || hand.landmarks.size() < 21) return;
 
         auto toCC = [](float v) { return static_cast<int>(v * 127.f); };
 
-        // Pinch line between thumb tip and index tip
+        // Pinch line: thumb tip(4) <-> index tip(8)
         cv::Point2i thumbPx = toPixel(hand.landmarks[4], frame);
-        cv::Point2i indexPx = toPixel(hand.landmarks[8], frame);
+        cv::Point2i indexPx = toPixel(hand.landmarks[8],  frame);
         cv::circle(frame, thumbPx, 7, {0, 255, 255}, -1);
         cv::circle(frame, indexPx, 7, {0, 255, 255}, -1);
         cv::line(frame, thumbPx, indexPx, {0, 200, 255}, 2);
+        
+        // Middle and ring fingertips line
+        cv::Point2i midPx   = toPixel(hand.landmarks[12],  frame);
+        cv::Point2i ringPx  = toPixel(hand.landmarks[16],  frame);
+        cv::circle(frame, midPx, 7, {255, 0, 255}, -1);
+        cv::circle(frame, ringPx, 7, {255, 0, 255}, -1);
+        cv::line(frame, midPx, ringPx, {255, 0, 200}, 2);
 
-        // CC readout
-        char buf[180];
+        char buf[200];
         snprintf(buf, sizeof(buf),
-            "Pinch(cutoff)=%d | Open(lfo)=%d | Fingers(res)=%d | Y(rev)=%d | Tilt(atk)=%d",
+            "Pinch(cutoff)=%d | Open(lfo)=%d | Fingers(res)=%d | Y(rev)=%d | Tilt(atk)=%d | Env(alienT)=%d",
             toCC(p.cutoff), toCC(p.lfo_rate), toCC(p.resonance),
-            toCC(p.reverb), toCC(p.attack));
-        cv::putText(frame, buf, {10, 30},
-                    cv::FONT_HERSHEY_SIMPLEX, 0.5, {0, 255, 0}, 1);
+            toCC(p.reverb), toCC(p.attack), toCC(p.alienT));
+        
+            cv::putText(frame, buf, {20, 30},
+                    cv::FONT_HERSHEY_SIMPLEX, 0.5, {255, 0, 0}, 1);
     }
 
 private:
     std::array<Smoother, 5> smoothers_{};
     SynthParams lastParams_{};
 
+    // Debounce state for finger count
+    int stableCount_  = 0;
+    int pendingCount_ = 0;
+    int fingerVotes_  = 0;
+    static constexpr int kDebounceFrames = 4;
+
     static float dist(const cv::Point2f& a, const cv::Point2f& b) {
         float dx = a.x - b.x, dy = a.y - b.y;
         return std::sqrt(dx * dx + dy * dy);
     }
 
-    // Clamp-remap v from [inLo..inHi] -> [0..1]
     static float remap(float v, float inLo, float inHi) {
         float r = (v - inLo) / (inHi - inLo);
         return r < 0.f ? 0.f : (r > 1.f ? 1.f : r);

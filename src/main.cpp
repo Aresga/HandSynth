@@ -44,10 +44,11 @@ int main(int argc, char** argv) {
               << "  finger count (0-5)    -> CC" << CC::RESONANCE << " resonance\n"
               << "  wrist Y position      -> CC" << CC::REVERB    << " reverb\n"
               << "  hand tilt             -> CC" << CC::ATTACK    << " attack\n"
+              << "  hand envelope         -> CC" << CC::ALIEN_T   << " alienT\n"
               << "[q] quit  [m] mirror  [d] toggle debug skeleton\n";
 
     cv::Mat frame;
-    bool mirrorPreview = true;
+    bool mirrorPreview = false;
     bool debugSkeleton = false;
     bool printedFrameInfo = false;
 
@@ -82,7 +83,7 @@ int main(int argc, char** argv) {
                         0.6, {0, 100, 255}, 2);
         }
 
-        cv::imshow("cv-synth", frame);
+        cv::imshow("Handsynth", frame);
 
         int key = cv::waitKey(1) & 0xFF;
         if (key == 'q') break;
