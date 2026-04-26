@@ -1,7 +1,6 @@
 #pragma once
-// HandTracker — pure C++ ONNX Runtime inference.
+// HandTracker ONNX Runtime inference.
 // Backend: CPU (default) or CUDA, toggled at runtime via CV_SYNTH_USE_CUDA=1
-// No Python, no sidecar, no Bazel, no MediaPipe.
 
 #include <onnxruntime_cxx_api.h>
 #include <opencv2/opencv.hpp>
@@ -38,6 +37,7 @@ struct HandData {
     float averageCurl()   const;
     float pinchDistance() const;
 };
+
 
 // ---------------------------------------------------------------------------
 // HandTracker
