@@ -3,60 +3,89 @@ project(cv_synth)
 
 set(CMAKE_CXX_STANDARD 17)
 
+# ---------------------------------------------------------------------------
+# Dependencies
+# ---------------------------------------------------------------------------
 find_package(OpenCV REQUIRED)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(RTMIDI REQUIRED rtmidi)
 
-# MediaPipe Tasks C++ root (set with: -DMEDIAPIPE_TASKS_ROOT=/path/to/mediapipe)
-set(MEDIAPIPE_TASKS_ROOT "/opt/mediapipe" CACHE PATH "MediaPipe Tasks C++ SDK root")
+# ONNX Runtime
+# Download the Linux x64 tarball from:
+#   https://github.com/microsoft/onnxruntime/releases
+#
+# CPU-only (default):
+#   ORT_VER=1.20.1
+#   wget https://github.com/microsoft/onnxruntime/releases/download/v${ORT_VER}/onnxruntime-linux-x64-${ORT_VER}.tgz
+#   sudo tar -xzf onnxruntime-linux-x64-${ORT_VER}.tgz -C /opt
+#   sudo ln -s /opt/onnxruntime-linux-x64-${ORT_VER} /opt/onnxruntime
+#   cmake -B build -DORT_ROOT=/opt/onnxruntime .
+#
+# GPU (CUDA) build:
+#   wget https://github.com/microsoft/onnxruntime/releases/download/v${ORT_VER}/onnxruntime-linux-x64-gpu-${ORT_VER}.tgz
+#   sudo tar -xzf onnxruntime-linux-x64-gpu-${ORT_VER}.tgz -C /opt
+#   sudo ln -s /opt/onnxruntime-linux-x64-gpu-${ORT_VER} /opt/onnxruntime-gpu
+#   cmake -B build -DORT_ROOT=/opt/onnxruntime-gpu -DWITH_CUDA=ON .
+#   CV_SYNTH_USE_CUDA=1 ./build/cv_synth models/hand_keypoints.onnx
+set(ORT_ROOT "/opt/onnxruntime" CACHE PATH
+    "ONNX Runtime root directory (must contain include/ and lib/)")
 
-find_path(MEDIAPIPE_INCLUDE_DIR
-    NAMES mediapipe/tasks/cc/vision/hand_landmarker/hand_landmarker.h
-    PATHS
-        ${MEDIAPIPE_TASKS_ROOT}/include
-        /usr/local/include
-        /usr/include
+option(WITH_CUDA "Link CUDA execution provider libs from ORT_ROOT" OFF)
+
+find_path(ORT_INCLUDE_DIR
+    NAMES onnxruntime_cxx_api.h
+    PATHS ${ORT_ROOT}/include
+    REQUIRED
+)
+find_library(ORT_LIB
+    NAMES onnxruntime
+    PATHS ${ORT_ROOT}/lib
+    REQUIRED
 )
 
-find_library(MEDIAPIPE_VISION_LIB
-    NAMES mediapipe_tasks_vision
-    PATHS
-        ${MEDIAPIPE_TASKS_ROOT}/lib
-        /usr/local/lib
-        /usr/lib
-)
+message(STATUS "ORT include : ${ORT_INCLUDE_DIR}")
+message(STATUS "ORT lib     : ${ORT_LIB}")
+message(STATUS "WITH_CUDA   : ${WITH_CUDA}")
 
-find_library(MEDIAPIPE_FRAMEWORK_LIB
-    NAMES mediapipe_framework
-    PATHS
-        ${MEDIAPIPE_TASKS_ROOT}/lib
-        /usr/local/lib
-        /usr/lib
-)
-
-if (NOT MEDIAPIPE_INCLUDE_DIR OR NOT MEDIAPIPE_VISION_LIB OR NOT MEDIAPIPE_FRAMEWORK_LIB)
-    message(FATAL_ERROR
-        "MediaPipe C++ dependency not found.\n"
-        "Install MediaPipe Tasks C++ and set -DMEDIAPIPE_TASKS_ROOT=<sdk_root>.\n"
-        "Expected headers: <sdk_root>/include/mediapipe/tasks/cc/vision/hand_landmarker/hand_landmarker.h\n"
-        "Expected libs: <sdk_root>/lib/libmediapipe_tasks_vision.so and libmediapipe_framework.so"
-    )
-endif()
-
+# ---------------------------------------------------------------------------
+# Build
+# ---------------------------------------------------------------------------
 include_directories(
     ${OpenCV_INCLUDE_DIRS}
-    ${MEDIAPIPE_INCLUDE_DIR}
     ${RTMIDI_INCLUDE_DIRS}
+    ${ORT_INCLUDE_DIR}
     include/
 )
 
 file(GLOB SOURCES "src/*.cpp")
-
 add_executable(cv_synth ${SOURCES})
 
+# Base libs
 target_link_libraries(cv_synth
     ${OpenCV_LIBS}
     ${RTMIDI_LIBRARIES}
-    ${MEDIAPIPE_VISION_LIB}
-    ${MEDIAPIPE_FRAMEWORK_LIB}
+    ${ORT_LIB}
+    pthread
+)
+
+# CUDA EP provider libs (only needed when WITH_CUDA=ON)
+if(WITH_CUDA)
+    find_library(ORT_CUDA_LIB
+        NAMES onnxruntime_providers_cuda
+        PATHS ${ORT_ROOT}/lib
+        REQUIRED
+    )
+    find_library(ORT_SHARED_LIB
+        NAMES onnxruntime_providers_shared
+        PATHS ${ORT_ROOT}/lib
+        REQUIRED
+    )
+    target_link_libraries(cv_synth ${ORT_CUDA_LIB} ${ORT_SHARED_LIB})
+    message(STATUS "CUDA EP libs linked")
+endif()
+
+# RPATH: binary finds libonnxruntime*.so at runtime without LD_LIBRARY_PATH
+set_target_properties(cv_synth PROPERTIES
+    BUILD_RPATH   "${ORT_ROOT}/lib"
+    INSTALL_RPATH "${ORT_ROOT}/lib"
 )

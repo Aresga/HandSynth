@@ -233,6 +233,21 @@ MEDIAPIPE_TASKS_ROOT:PATH=/home/ares/mediapipe
 //Path to a library.
 MEDIAPIPE_VISION_LIB:FILEPATH=MEDIAPIPE_VISION_LIB-NOTFOUND
 
+//Path to a library.
+ORT_CUDA_LIB:FILEPATH=/opt/onnxruntime/lib/libonnxruntime_providers_cuda.so
+
+//Path to a file.
+ORT_INCLUDE_DIR:PATH=/opt/onnxruntime/include
+
+//Path to a library.
+ORT_LIB:FILEPATH=/opt/onnxruntime/lib/libonnxruntime.so
+
+//ONNX Runtime root directory (must contain include/ and lib/)
+ORT_ROOT:PATH=/opt/onnxruntime
+
+//Path to a library.
+ORT_SHARED_LIB:FILEPATH=/opt/onnxruntime/lib/libonnxruntime_providers_shared.so
+
 //The directory containing a CMake configuration file for OpenCV.
 OpenCV_DIR:PATH=/usr/lib/x86_64-linux-gnu/cmake/opencv4
 
@@ -241,6 +256,9 @@ PKG_CONFIG_ARGN:STRING=
 
 //pkg-config executable
 PKG_CONFIG_EXECUTABLE:FILEPATH=/usr/bin/pkg-config
+
+//Link CUDA execution provider libs from ORT_ROOT
+WITH_CUDA:BOOL=ON
 
 //Value Computed by CMake
 cv_synth_BINARY_DIR:STATIC=/home/ares/GitRepos/cv-synth/build
