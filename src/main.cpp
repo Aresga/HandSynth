@@ -1,4 +1,5 @@
 #include "HandTracker.hpp"
+#include "GestureMapper.hpp"
 #include "MidiSender.hpp"
 #include <opencv2/opencv.hpp>
 #include <iostream>
@@ -20,7 +21,7 @@ int main(int argc, char** argv) {
     cap.set(cv::CAP_PROP_FRAME_WIDTH, 1280);
     cap.set(cv::CAP_PROP_FRAME_HEIGHT, 720);
 
-    std::cout << "Requested camera size: 1280 x 720cma\n";
+    std::cout << "Requested camera size: 1280 x 720\n";
     std::cout << "Actual camera size: "
               << cap.get(cv::CAP_PROP_FRAME_WIDTH) << " x "
               << cap.get(cv::CAP_PROP_FRAME_HEIGHT) << "\n";
@@ -29,16 +30,25 @@ int main(int argc, char** argv) {
     HandTracker tracker(modelPath);
     std::cout << "Model loaded OK\n";
 
+    GestureMapper mapper(0.12f);  // smoothing factor: lower = smoother
+
     MidiSender midi;
     if (!midi.openVirtualPort("cv-synth-yolo")) {
         std::cerr << "Could not open virtual MIDI port\n";
         return -1;
     }
 
-    std::cout << "MIDI map: finger curl -> CC20..24 | X->CC74 | Y->CC71 | openness->CC1\n";
+    std::cout << "Gesture map:\n"
+              << "  thumb<->index pinch   -> CC" << CC::CUTOFF    << " cutoff\n"
+              << "  hand openness         -> CC" << CC::LFO_RATE  << " lfo_rate\n"
+              << "  finger count (0-5)    -> CC" << CC::RESONANCE << " resonance\n"
+              << "  wrist Y position      -> CC" << CC::REVERB    << " reverb\n"
+              << "  hand tilt             -> CC" << CC::ATTACK    << " attack\n"
+              << "[q] quit  [m] mirror  [d] toggle debug skeleton\n";
 
     cv::Mat frame;
     bool mirrorPreview = true;
+    bool debugSkeleton = false;
     bool printedFrameInfo = false;
 
     while (true) {
@@ -54,31 +64,22 @@ int main(int argc, char** argv) {
             printedFrameInfo = true;
         }
 
-        if (mirrorPreview) {
+        if (mirrorPreview)
             cv::flip(frame, frame, 1);
-        }
 
         HandData hand = tracker.detect(frame);
-        tracker.drawKeypoints(frame, hand);
+
+        if (debugSkeleton)
+            tracker.drawKeypoints(frame, hand);
 
         if (hand.visible && hand.fingers.size() == 5) {
-            static const int kFingerCC[5] = {20, 21, 22, 23, 24};
-
-            for (int i = 0; i < 5; ++i) {
-                midi.sendCC(kFingerCC[i], hand.fingers[i].curl);
-            }
-
-            midi.sendCC(CC::CUTOFF,    hand.center.x);
-            midi.sendCC(CC::RESONANCE, 1.f - hand.center.y);
-            midi.sendCC(CC::LFO_RATE,  1.f - hand.averageCurl());
-
-            cv::putText(frame,
-                        "CC20-24 curl | CC74 X | CC71 Y | CC1 openness",
-                        cv::Point(20, 60),
-                        cv::FONT_HERSHEY_SIMPLEX,
-                        0.6,
-                        cv::Scalar(255, 255, 0),
-                        2);
+            SynthParams params = mapper.map(hand);
+            midi.sendParams(params);
+            GestureMapper::drawHUD(frame, params, hand);
+        } else {
+            cv::putText(frame, "no hand detected",
+                        {20, 30}, cv::FONT_HERSHEY_SIMPLEX,
+                        0.6, {0, 100, 255}, 2);
         }
 
         cv::imshow("cv-synth", frame);
@@ -86,6 +87,10 @@ int main(int argc, char** argv) {
         int key = cv::waitKey(1) & 0xFF;
         if (key == 'q') break;
         if (key == 'm') mirrorPreview = !mirrorPreview;
+        if (key == 'd') {
+            debugSkeleton = !debugSkeleton;
+            std::cout << "debug skeleton: " << (debugSkeleton ? "ON" : "OFF") << "\n";
+        }
     }
 
     cap.release();
