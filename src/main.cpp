@@ -48,7 +48,7 @@ int main(int argc, char** argv) {
               << "[q] quit  [m] mirror  [d] toggle debug skeleton\n";
 
     cv::Mat frame;
-    bool mirrorPreview = false;
+    bool mirrorPreview = true;
     bool debugSkeleton = false;
     bool printedFrameInfo = false;
 
