@@ -11,6 +11,7 @@ struct SynthParams {
     float attack;
     float release;
     float reverb;
+    float alienT;
 
 };
 
@@ -23,6 +24,7 @@ namespace CC {
     constexpr int ATTACK    = 73;
     constexpr int RELEASE   = 72;
     constexpr int REVERB    = 91;
+    constexpr int ALIEN_T   = 64;
 }
 
 class MidiSender {
