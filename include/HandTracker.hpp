@@ -17,7 +17,7 @@
 extern bool g_useCuda;
 
 // ---------------------------------------------------------------------------
-// Data structs  (same public API as original MediaPipe version)
+// Data structs
 // ---------------------------------------------------------------------------
 
 struct FingerData {
@@ -49,7 +49,7 @@ public:
                          int   inputSize     = 640,
                          float confThreshold = 0.25f);
 
-    HandData detect(const cv::Mat& frame);
+    std::vector<HandData> detect(const cv::Mat& frame);
     void     drawKeypoints(cv::Mat& frame, const HandData& data);
 
 private:
@@ -67,7 +67,7 @@ private:
     std::vector<const char*>  outputNamesCStr_;
 
     cv::Mat  preprocess(const cv::Mat& frame, float& scaleX, float& scaleY) const;
-    HandData postprocess(const Ort::Value& output,
+    std::vector<HandData> postprocess(const Ort::Value& output,
                          float scaleX, float scaleY,
                          int origW, int origH) const;
 

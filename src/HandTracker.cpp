@@ -129,127 +129,142 @@ cv::Mat HandTracker::preprocess(const cv::Mat& frame, float& padXOut, float& pad
     return chw.reshape(1, {1, 3, ih, iw});
 }
 
-HandData HandTracker::postprocess(const Ort::Value& output,
+std::vector<HandData> HandTracker::postprocess(const Ort::Value& output,
                                   float padX, float padY,
                                   int origW, int origH) const {
-    HandData data;
+    
+    std::vector<HandData> results; // This will hold all found hands
+
     auto shape = output.GetTensorTypeAndShapeInfo().GetShape();
     const float* raw = output.GetTensorData<float>();
 
-    static bool printedDebug = false;
-    if (!printedDebug) {
-        printedDebug = true;
-        std::cout << "\n[HandTracker] output shape: [";
-        for (size_t i = 0; i < shape.size(); ++i) { std::cout << shape[i]; if (i+1<shape.size()) std::cout << ","; }
-        std::cout << "]  total=" << output.GetTensorTypeAndShapeInfo().GetElementCount() << "\n";
-    }
-
-    if (shape.size() != 3) return data;
+    if (shape.size() != 3) return results;
 
     int64_t dim1 = shape[1], dim2 = shape[2];
     bool transposed = dim1 < dim2;
     int numDets = transposed ? static_cast<int>(dim2) : static_cast<int>(dim1);
     int stride  = transposed ? static_cast<int>(dim1) : static_cast<int>(dim2);
-    if (numDets <= 0 || stride <= 0) return data;
+    if (numDets <= 0 || stride <= 0) return results;
 
     auto val = [&](int det, int col) -> float {
         return transposed ? raw[col * numDets + det] : raw[det * stride + col];
     };
 
     int confCol  = 4;
-    int kptStart = (stride == 69) ? 6 : 5;   // 4 bbox + 1 conf + 1 class for stride=69
-
+    int kptStart = (stride == 69) ? 6 : 5;
     int nKpts = (stride - kptStart) / 3;
-    if (nKpts <= 0 || stride <= kptStart) return data;
+    if (nKpts <= 0 || stride <= kptStart) return results;
 
-    float bestConf = -1.f;
-    int   bestIdx  = -1;
+    // --- PHASE 1: THE GATHERER ---
+    // A lightweight struct just to hold the raw boxes before we filter them
+    struct DetBox {
+        int idx;
+        float conf;
+        cv::Rect2f box;
+    };
+    std::vector<DetBox> candidates;
+
     for (int d = 0; d < numDets; ++d) {
         float c = val(d, confCol);
-        if (c > bestConf) { bestConf = c; bestIdx = d; }
-    }
-    if (bestIdx < 0 || bestConf < confThreshold_) return data;
-
-    // ── Full keypoint dump (first detection only) ──────────────────────────
-    static bool dumped = false;
-    if (!dumped) {
-        dumped = true;
-        const float sc = std::min(static_cast<float>(inputSize_) / origW,
-                                  static_cast<float>(inputSize_) / origH);
-        std::cout << "[Postprocess] bestConf=" << bestConf
-                  << "  nKpts=" << nKpts
-                  << "  kptStart=" << kptStart << "\n";
-        for (int k = 0; k < nKpts; ++k) {
-            float kx = val(bestIdx, kptStart + k*3 + 0);
-            float ky = val(bestIdx, kptStart + k*3 + 1);
-            float kc = val(bestIdx, kptStart + k*3 + 2);
-            int px = static_cast<int>((kx - padX) / sc);
-            int py = static_cast<int>((ky - padY) / sc);
-            std::cout << "  lm[" << std::setw(2) << k << "]"
-                      << "  raw=(" << std::setw(7) << kx << "," << std::setw(7) << ky << ")"
-                      << "  px=("  << std::setw(5) << px << "," << std::setw(5) << py << ")"
-                      << "  conf=" << kc << "\n";
+        if (c > confThreshold_) {
+            float cx = val(d, 0); 
+            float cy = val(d, 1); 
+            float w  = val(d, 2); 
+            float h  = val(d, 3); 
+            // Convert Center X/Y to Top-Left X/Y for OpenCV
+            candidates.push_back({d, c, cv::Rect2f(cx - w/2.0f, cy - h/2.0f, w, h)});
         }
     }
 
+    if (candidates.empty()) return results;
+
+    // --- PHASE 2: NON-MAXIMUM SUPPRESSION (NMS) ---
+    // Sort highest confidence first
+    std::sort(candidates.begin(), candidates.end(), [](const DetBox& a, const DetBox& b) {
+        return a.conf > b.conf;
+    });
+
+    std::vector<DetBox> approvedBoxes;
+    float nmsThreshold = 0.45f; // If boxes overlap by more than 45%, it's a duplicate
+
+    for (const auto& cand : candidates) {
+        bool isDuplicate = false;
+        for (const auto& approved : approvedBoxes) {
+            // Calculate Intersection over Union (IoU)
+            cv::Rect2f inter = cand.box & approved.box;
+            float interArea = inter.area();
+            float unionArea = cand.box.area() + approved.box.area() - interArea;
+            
+            if (unionArea > 0.0f && (interArea / unionArea) > nmsThreshold) {
+                isDuplicate = true;
+                break;
+            }
+        }
+        if (!isDuplicate) {
+            approvedBoxes.push_back(cand);
+        }
+    }
+
+    // --- PHASE 3: EXTRACTION ---
+    // Now we do the heavy math only on the verified, non-duplicate hands
     const float scale = std::min(static_cast<float>(inputSize_) / origW,
                                  static_cast<float>(inputSize_) / origH);
-    data.visible = true;
-    data.landmarks.reserve(nKpts);
-    float sx = 0.f, sy = 0.f;
 
-    for (int k = 0; k < nKpts; ++k) {
-        float x = val(bestIdx, kptStart + k*3 + 0);
-        float y = val(bestIdx, kptStart + k*3 + 1);
+    for (const auto& approved : approvedBoxes) {
+        int validIdx = approved.idx; 
+        
+        HandData data;
+        data.visible = true;
+        data.landmarks.reserve(nKpts);
+        float sx = 0.f, sy = 0.f;
 
-        x = clamp((x - padX) / scale, 0.f, static_cast<float>(origW - 1));
-        y = clamp((y - padY) / scale, 0.f, static_cast<float>(origH - 1));
+        for (int k = 0; k < nKpts; ++k) {
+            float x = val(validIdx, kptStart + k*3 + 0);
+            float y = val(validIdx, kptStart + k*3 + 1);
 
-        float nx = clamp(x / static_cast<float>(origW), 0.f, 1.f);
-        float ny = clamp(y / static_cast<float>(origH), 0.f, 1.f);
+            x = clamp((x - padX) / scale, 0.f, static_cast<float>(origW - 1));
+            y = clamp((y - padY) / scale, 0.f, static_cast<float>(origH - 1));
 
-        data.landmarks.emplace_back(nx, ny);
-        sx += nx; sy += ny;
-    }
+            float nx = clamp(x / static_cast<float>(origW), 0.f, 1.f);
+            float ny = clamp(y / static_cast<float>(origH), 0.f, 1.f);
 
-    data.wrist  = data.landmarks[0];
-    data.center = {sx / nKpts, sy / nKpts};
-
-    // ── Finger extension ───────────────────────────────────────────────────
-    // Model keypoint order
-    //  0          = wrist
-    //  1- 4       = thumb  MCP / PIP / DIP / tip
-    //  5- 8       = index MCP / PIP / DIP / tip
-    //  9-12       = middle   MCP / PIP / DIP / tip
-    // 13-16       = ring   MCP / PIP / DIP / tip
-    // 17-20       = pinky  CMC / MCP / IP  / tip
-    if (nKpts >= 21) {
-        // mcp[i], pip[i], tip[i] — thumb uses MCP(18) as base, IP(19) as mid
-        static const int mcps[5] = { 1,  5,  9, 13, 18};
-        static const int pips[5] = { 2,  6, 10, 14, 19};
-        static const int tips[5] = { 4,  8, 12, 16, 20};
-
-        data.fingers.reserve(5);
-        for (int i = 0; i < 5; ++i) {
-            cv::Point3f mcp(data.landmarks[mcps[i]].x, data.landmarks[mcps[i]].y, 0.f);
-            cv::Point3f pip(data.landmarks[pips[i]].x, data.landmarks[pips[i]].y, 0.f);
-            cv::Point3f tip(data.landmarks[tips[i]].x, data.landmarks[tips[i]].y, 0.f);
-
-            float openRatio = clamp((angleDegrees(mcp, pip, tip) - 80.f) / 100.f, 0.f, 1.f);
-
-            FingerData f;
-            f.tip      = data.landmarks[tips[i]];
-            f.pip      = data.landmarks[pips[i]];
-            f.curl     = 1.f - openRatio;
-            f.extended = openRatio > 0.55f;
-            data.fingers.push_back(f);
+            data.landmarks.emplace_back(nx, ny);
+            sx += nx; sy += ny;
         }
+
+        data.wrist  = data.landmarks[0];
+        data.center = {sx / nKpts, sy / nKpts};
+
+        // Finger extension math
+        if (nKpts >= 21) {
+            static const int mcps[5] = { 1,  5,  9, 13, 18};
+            static const int pips[5] = { 2,  6, 10, 14, 19};
+            static const int tips[5] = { 4,  8, 12, 16, 20};
+
+            data.fingers.reserve(5);
+            for (int i = 0; i < 5; ++i) {
+                cv::Point3f mcp(data.landmarks[mcps[i]].x, data.landmarks[mcps[i]].y, 0.f);
+                cv::Point3f pip(data.landmarks[pips[i]].x, data.landmarks[pips[i]].y, 0.f);
+                cv::Point3f tip(data.landmarks[tips[i]].x, data.landmarks[tips[i]].y, 0.f);
+
+                float openRatio = clamp((angleDegrees(mcp, pip, tip) - 80.f) / 100.f, 0.f, 1.f);
+
+                FingerData f;
+                f.tip      = data.landmarks[tips[i]];
+                f.pip      = data.landmarks[pips[i]];
+                f.curl     = 1.f - openRatio;
+                f.extended = openRatio > 0.55f;
+                data.fingers.push_back(f);
+            }
+        }
+        
+        results.push_back(data); // Add the finished hand to our output list
     }
 
-    return data;
+    return results;
 }
 
-HandData HandTracker::detect(const cv::Mat& frame) {
+std::vector<HandData> HandTracker::detect(const cv::Mat& frame) {
     if (frame.empty()) return {};
     float padX = 0.f, padY = 0.f;
     cv::Mat blob = preprocess(frame, padX, padY);
