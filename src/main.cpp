@@ -68,19 +68,51 @@ int main(int argc, char** argv) {
         if (mirrorPreview)
             cv::flip(frame, frame, 1);
 
-        HandData hand = tracker.detect(frame);
+        // Catch the new list of hands
+        std::vector<HandData> hands = tracker.detect(frame);
 
-        if (debugSkeleton)
-            tracker.drawKeypoints(frame, hand);
+        // Sort hands left-to-right on the screen
+        if (hands.size() > 1) {
+            std::sort(hands.begin(), hands.end(), [](const HandData& a, const HandData& b) {
+                return a.center.x < b.center.x;
+            });
+        }
 
-        if (hand.visible && hand.fingers.size() == 5) {
-            SynthParams params = mapper.map(hand);
-            midi.sendParams(params);
-            GestureMapper::drawHUD(frame, params, hand);
-        } else {
+        // Draw all skeletons if debug is on
+        if (debugSkeleton) {
+            for (const auto& h : hands) {
+                tracker.drawKeypoints(frame, h);
+            }
+        }
+
+        if (hands.empty()) {
             cv::putText(frame, "no hand detected",
                         {20, 30}, cv::FONT_HERSHEY_SIMPLEX,
                         0.6, {0, 100, 255}, 2);
+        } else {
+            // Process up to 2 hands safely
+            for (size_t i = 0; i < hands.size(); ++i) {
+                if (i > 1) break; // Security: Prevent processing 3+ hands and flooding the MIDI buffer
+
+                if (hands[i].visible && hands[i].fingers.size() == 5) {
+                    
+                    if (i == 0) {
+                        // LEFTMOST HAND
+                        // Keep your original mapping for the first hand
+                        SynthParams params = mapper.map(hands[i]);
+                        midi.sendParams(params);
+                        GestureMapper::drawHUD(frame, params, hands[i]);
+                        cv::putText(frame, "LEFT", {10, 60}, cv::FONT_HERSHEY_SIMPLEX, 0.8, {0, 255, 0}, 2);
+                    } 
+                    else if (i == 1) {
+                        // RIGHTMOST HAND
+                        // Security Warning: Do not call midi.sendParams(params) here yet!
+                        // If both hands send data to the same CCs, the MIDI buffer will crash.
+                        // You will need a second GestureMapper or different CC targets for this hand.
+                        cv::putText(frame, "RIGHT", {10, 90}, cv::FONT_HERSHEY_SIMPLEX, 0.8, {255, 0, 0}, 2);
+                    }
+                }
+            }
         }
 
         cv::imshow("Handsynth", frame);
