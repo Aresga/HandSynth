@@ -1,4 +1,4 @@
-# cv-synth (C++ ONNX Runtime + YOLO Hand Tracking + MIDI)
+# handSynth (C++ ONNX Runtime + YOLO Hand Tracking + MIDI)
 
 This project uses YOLO-based hand tracking with ONNX Runtime to detect hand landmarks and maps hand gestures to MIDI controls for real-time synthesizer control.
 
@@ -52,11 +52,8 @@ cmake --build build -j
 
 ## Models
 
-Place YOLO hand detection models in the `models/` directory. The project includes several model files:
-- `hand_keypoints.onnx` - Main hand keypoints model
-- `hand_tracker_v2.onnx` - Alternative tracker model
-- `hand_tracker.onnx` - Legacy tracker model
-- `yolov8n-pose.onnx` - Pose estimation model
+Place Finetuned YOLO hand detection models in the `models/` directory. The project uses [Finetuned YOLO26n on Handkeypoints](https://github.com/Aresga/Hand-tracker-finetune/releases/tag/v2.0) :
+- `best.onnx` - Main hand keypoints model
 
 ## Run
 
@@ -72,7 +69,7 @@ CV_SYNTH_USE_CUDA=1 ./build/cv_synth
 
 You can specify a custom model path:
 ```bash
-./build/cv_synth models/hand_tracker_v2.onnx
+./build/cv_synth models/best.onnx
 ```
 
 ## Controls
@@ -92,11 +89,11 @@ The system maps hand gestures to synthesizer parameters via MIDI CC messages:
 - **Hand tilt** (wrist → middle MCP angle): CC73 (attack)
 - **Hand envelope** (ring fingertip ↔ middle fingertip): CC64 (alienT)
 
-Virtual MIDI output port: `cv-synth-yolo`
+Virtual MIDI output port: `handSynth-yolo`
 
 ## Integration with DAW/Synth
 
-1. Route the virtual MIDI output (`cv-synth-yolo`) into your DAW or synthesizer
+1. Route the virtual MIDI output (`handSynth-yolo`) into your DAW or synthesizer
 2. For remote machines, use network MIDI (RTP-MIDI/JACK bridge)
 3. Map the CC parameters to your synth controls
 
